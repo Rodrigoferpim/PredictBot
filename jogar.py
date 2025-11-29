@@ -3,100 +3,73 @@ from processamento.possibilidades import obter_possibilidades
 from processamento.resultados import resultados_ordenados
 from calculos.pesos import calcular_numero_pesos
 from sorteios.sortear import sortear_numeros
-from modelo.modelo import criar_modelo
+from modelo.modelo import criar_modelo, prever_proximo_sorteio
 from dados.dados import carregar_dados
+from calculos.filtragem_estatistica import gerar_jogos_filtrados
 
 from pandas import DataFrame
+from typing import List
 
-def gerar_jogos(prob_alvo, num_jogos):
+# Constantes da Lotofácil
+NUM_DEZENAS = 25
+NUM_SORTEADAS = 15
+
+
+def gerar_jogos(prob_alvo: float = 0.0, num_jogos: int = 1) -> List[List[int]]:
+    """
+    Gera jogos previstos para o próximo concurso da Lotofácil, utilizando o modelo de ML
+    e aplicando filtros estatísticos.
+
+    :param prob_alvo: Probabilidade alvo (não mais usada diretamente, mantida para compatibilidade).
+    :param num_jogos: Número de jogos a serem gerados.
+    :return: Lista de jogos (listas de 15 dezenas) que passaram nos filtros.
+    """
+
     # Carrega a base de dados
     dados = carregar_dados()
 
-    # Inicialização das variáveis
-    jogos_gerados = []
-    probabilidade = 0.00
-    predicao_alvo = 0.00
-    sorteados = list()
-    procurando = 0
-
-    # Obtém os pesos de cada dezena e um dicionário com as dezenas e seus pesos
-    peso, numero_pesos = calcular_numero_pesos(dados)
+    if dados.empty:
+        print("Erro: Não foi possível carregar a base de dados.")
+        return []
 
     # Obtém o modelo e sua acuracidade
-    modelo, pontuacao = criar_modelo(dados)
+    # O modelo agora é um classificador multi-rótulo treinado com features estatísticas.
+    # Usamos 5 passos de tempo (time_steps) para o modelo LSTM.
+    TIME_STEPS = 5
+    modelo, pontuacao = criar_modelo(dados, time_steps=TIME_STEPS)
 
-    # Carrega e reajusta os demais dados
-    print()
-    print(f'\033[1;33m[Carregando e reajustando os demais dados...]\033[m')
-    print()
+    if modelo is None:
+        print("Erro: Não foi possível criar o modelo.")
+        return []
 
-    possibilidades = obter_possibilidades()
-    resultado_concursos = resultados_ordenados(dados)
-    possibilidades_atualizada = remover_resultado_concursos(
-                                                            possibilidades, 
-                                                            resultado_concursos
-                                                            )
+    # Gera jogos previstos e aplica a filtragem estatística
+    # Passamos o número de passos de tempo para a função de previsão, se necessário.
+    jogos_gerados = gerar_jogos_filtrados(modelo, dados, num_jogos)
 
-    # Variável de verificação se o jogo gerado é aceitável
-    jogo_aceito = False
+    # A lógica de probabilidade e predição alvo foi simplificada, pois o foco
+    # agora é na previsão dos 15 números e na filtragem estatística.
 
-    # Replica até que a probabilidade seja igual à probabilidade desejada
-    # e o número de jogos gerados seja menor que o desejado
-    while len(jogos_gerados) < num_jogos:
+    print(f"\n--- Resultados da Previsão ---")
+    if pontuacao > 0.0:
+        print(f"Acurácia do Modelo (Teste): {pontuacao * 100:.2f}%")
+    else:
+        print("INFO: Modelo carregado de arquivo. Nenhuma nova pontuação de teste calculada.")
+    print(f"Número de Jogos Gerados e Filtrados: {len(jogos_gerados)}")
 
-        # Atribui a sequência dos números sorteados
-        sorteados = sortear_numeros(peso, numero_pesos)
-        # Ordena a lista dos números sorteados
-        jogo = sorted([numeros[0] for numeros in sorteados])
-
-        # Cria o dataframe com os números sorteados para realizar a predição
-        y_alvo = DataFrame(sorteados)
-        y_alvo = y_alvo.iloc[:, 0].values
-        y_alvo = y_alvo.reshape(1, 15)
-
-        # Faz a predição da Classe/Alvo
-        predicao_alvo = modelo.predict(y_alvo)
-
-        # Achando a probabilidade
-        predict_proba = modelo.predict(y_alvo)
-        probabilidade = round((predict_proba[0][0] * 100), 1)
-
-        # Verifica se o jogo é possível e se ainda não foi sorteado em algum concurso
-        if probabilidade >= prob_alvo:
-            jogo_aceito = [True if jogo in possibilidades_atualizada else False]
-        else:
-            jogo_aceito = False
-
-        # Conta quantas vezes procurou a sequência até atingir a probabilidade desejada
-        procurando += 1
-
-        # Formata a sequência de números sorteados para ser imprimida na tela
-        sequencia = [str(numero[0]).zfill(2) for numero in sorteados]
-
-        # Se o jogo é aceitável, adiciona à lista de jogos gerados
-        if jogo_aceito:
-            jogos_gerados.append(jogo)
-            # print(f'Jogo {len(jogos_gerados)} gerado com sucesso:')
-            # print(f'Probabilidade: {probabilidade}%')
-            # print(f'Sequência: {sequencia}')
-            # print('-' * 50)
-
-        # Se o jogo não é aceitável, zera a probabilidade para gerar novo jogo
-        if not jogo_aceito:
-            probabilidade = 0.0
+    if jogos_gerados:
+        print("\nJogos Previstos (Filtrados):")
+        for i, jogo in enumerate(jogos_gerados):
+            print(f"Jogo {i + 1}: {sorted(jogo)}")
+    else:
+        print("\nNenhum jogo gerado passou nos filtros estatísticos.")
 
     return jogos_gerados
 
-# Exemplo de uso
-probabilidade_desejada = 100.0  # Probabilidade alvo em %
-numero_de_jogos = 12
-  # Número de jogos a serem gerados
 
-jogos = gerar_jogos(probabilidade_desejada, numero_de_jogos)
+if __name__ == '__main__':
+    # Exemplo de execução
+    gerar_jogos(num_jogos=1)  # Tenta gerar 1 jogo filtrado
 
-for indice, valor in enumerate(jogos):
-    if(indice < len(jogos) - 1):
-        print(f'[{", ".join(str(num).zfill(1) for num in valor)}],')
-    else:
-        print(f'[{", ".join(str(num).zfill(1) for num in valor)}]')
-
+    # NOTA: Para gerar mais jogos, a função 'gerar_jogos_filtrados' precisaria
+    # de uma lógica mais robusta de amostragem baseada nas probabilidades de saída
+    # do modelo, o que é um passo futuro de melhoria.
